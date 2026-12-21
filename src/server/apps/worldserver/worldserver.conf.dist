@@ -2387,6 +2387,15 @@ Achievement.RealmFirstKillWindow = 60
 Achievement.RealmFirstRaceLimitOnePerCharacter = 1
 
 #
+#    Achievement.BroadcastBots
+#        Description: Broadcast guild/nearby/realm-first achievement earned messages for headless playerbots.
+#                     Set to 0 to prevent bot initialization and mass profession/leveling spam.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+Achievement.BroadcastBots = 0
+
+#
 ###################################################################################################
 
 ###################################################################################################

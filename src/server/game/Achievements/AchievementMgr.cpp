@@ -47,6 +47,7 @@
 #include "SpellMgr.h"
 #include "World.h"
 #include "WorldPacket.h"
+#include "WorldSession.h"
 #include "WorldSessionMgr.h"
 
 bool AchievementCriteriaData::IsValid(AchievementCriteriaEntry const* criteria)
@@ -712,6 +713,14 @@ void AchievementMgr::SendAchievementEarned(AchievementEntry const* achievement) 
     // Don't send for achievements with ACHIEVEMENT_FLAG_TRACKING
     if (achievement->flags & ACHIEVEMENT_FLAG_HIDDEN)
         return;
+
+    // Suppress guild/nearby/realm-first broadcasts for headless playerbots when disabled
+    if (!sWorld->getBoolConfig(CONFIG_ACHIEVEMENT_BROADCAST_BOTS))
+    {
+        if (WorldSession* session = GetPlayer()->GetSession())
+            if (session->GetRemoteAddress() == "headless")
+                return;
+    }
 
     LOG_DEBUG("achievement", "AchievementMgr::SendAchievementEarned({})", achievement->ID);
 
