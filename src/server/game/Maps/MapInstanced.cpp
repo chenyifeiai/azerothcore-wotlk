@@ -135,6 +135,23 @@ Map* MapInstanced::CreateInstanceForPlayer(const uint32 mapId, Player* player)
             }
         }
     }
+    else if (mapId == 169 /* Personal Homestead */)
+    {
+        uint32 const forcedId = player->GetForcedInstanceId(mapId);
+        player->ClearForcedInstanceId();
+        if (forcedId != 0)
+        {
+            map = FindInstanceMap(forcedId);
+            if (!map)
+                map = CreateInstance(forcedId, nullptr, REGULAR_DIFFICULTY, player);
+        }
+        else
+        {
+            uint32 const newInstanceId = sMapMgr->GenerateInstanceId();
+            ASSERT(!FindInstanceMap(newInstanceId));
+            map = CreateInstance(newInstanceId, nullptr, REGULAR_DIFFICULTY, player);
+        }
+    }
     else
     {
         Difficulty realdiff = player->GetDifficulty(IsRaid());

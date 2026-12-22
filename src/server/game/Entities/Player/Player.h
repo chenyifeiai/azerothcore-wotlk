@@ -2473,6 +2473,9 @@ public:
 
     uint32 m_HomebindTimer;
     bool m_InstanceValid;
+    void SetForcedInstanceId(uint32 mapId, uint32 instanceId) { _forcedInstanceMapId = mapId; _forcedInstanceId = instanceId; }
+    [[nodiscard]] uint32 GetForcedInstanceId(uint32 mapId) const { return (_forcedInstanceMapId == mapId) ? _forcedInstanceId : 0; }
+    void ClearForcedInstanceId() { _forcedInstanceMapId = 0; _forcedInstanceId = 0; }
     void BindToInstance();
     void SetPendingBind(uint32 instanceId, uint32 bindTimer) { _pendingBindId = instanceId; _pendingBindTimer = bindTimer; }
     [[nodiscard]] bool HasPendingBind() const { return _pendingBindId > 0; }
@@ -3097,6 +3100,8 @@ private:
     // Defers zone channel changes during taxi flights, so a path zig-zagging between zones swaps channels at most once
     int32 _suppressZoneChannelChangesTimer;
     uint32 _builtInChannelMask = 0;
+    uint32 _forcedInstanceMapId = 0;
+    uint32 _forcedInstanceId = 0;
 };
 
 void AddItemsSetItem(Player* player, Item* item);

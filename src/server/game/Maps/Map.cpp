@@ -2051,7 +2051,7 @@ Map::EnterState InstanceMap::CannotEnter(Player* player, bool loginCheck)
 
     // cannot enter if instance is in use by another party/soloer that have a permanent save in the same instance id
     PlayerList const& playerList = GetPlayers();
-    if (!playerList.IsEmpty())
+    if (GetId() != 169 /* Personal Homestead allows non-grouped visitors */ && !playerList.IsEmpty())
         for (PlayerList::const_iterator i = playerList.begin(); i != playerList.end(); ++i)
             if (Player* iPlayer = i->GetSource())
             {
@@ -2084,7 +2084,7 @@ bool InstanceMap::AddPlayerToMap(Player* player)
     if (m_resetAfterUnload) // this instance has been reset, it's not meant to be used anymore
         return false;
 
-    if (IsDungeon())
+    if (IsDungeon() && GetId() != 169 /* Personal Homestead has no lockouts or hourly cap */)
     {
         Group* group = player->GetGroup();
 
