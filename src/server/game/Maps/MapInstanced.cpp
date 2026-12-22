@@ -17,6 +17,7 @@
 
 #include "MapInstanced.h"
 #include "Battleground.h"
+#include "Config.h"
 #include "Group.h"
 #include "InstanceSaveMgr.h"
 #include "MapMgr.h"
@@ -135,7 +136,7 @@ Map* MapInstanced::CreateInstanceForPlayer(const uint32 mapId, Player* player)
             }
         }
     }
-    else if (mapId == 169 /* Personal Homestead */)
+    else if (mapId == sConfigMgr->GetOption<uint32>("WarbandCamp.Homestead.MapId", 920) /* Personal Homestead */)
     {
         uint32 const forcedId = player->GetForcedInstanceId(mapId);
         player->ClearForcedInstanceId();

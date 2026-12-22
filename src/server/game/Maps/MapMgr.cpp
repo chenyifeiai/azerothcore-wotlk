@@ -16,6 +16,7 @@
  */
 
 #include "MapMgr.h"
+#include "Config.h"
 #include "Chat.h"
 #include "DatabaseEnv.h"
 #include "GridDefines.h"
@@ -166,7 +167,7 @@ Map::EnterState MapMgr::PlayerCannotEnter(uint32 mapid, Player* player, bool log
         return Map::CANNOT_ENTER_UNSPECIFIED_REASON;
 
     Group* group = player->GetGroup();
-    if (entry->IsRaid() && mapid != 169 /* Personal Homestead */)
+    if (entry->IsRaid() && mapid != sConfigMgr->GetOption<uint32>("WarbandCamp.Homestead.MapId", 920) /* Personal Homestead */)
     {
         // can only enter in a raid group
         if ((!group || !group->isRaidGroup()) && !sWorld->getBoolConfig(CONFIG_INSTANCE_IGNORE_RAID))
