@@ -2085,6 +2085,9 @@ bool InstanceMap::AddPlayerToMap(Player* player)
     if (m_resetAfterUnload) // this instance has been reset, it's not meant to be used anymore
         return false;
 
+    if (GetId() == sConfigMgr->GetOption<uint32>("WarbandCamp.Homestead.MapId", 920))
+        player->m_InstanceValid = true;
+
     if (IsDungeon() && GetId() != sConfigMgr->GetOption<uint32>("WarbandCamp.Homestead.MapId", 920) /* Personal Homestead has no lockouts or hourly cap */)
     {
         Group* group = player->GetGroup();

@@ -2480,7 +2480,8 @@ void Group::ResetInstances(uint8 method, bool isRaid, Player* leader)
 
 void Group::_homebindIfInstance(Player* player)
 {
-    if (player && !player->IsGameMaster() && player->FindMap() && sMapStore.LookupEntry(player->GetMapId())->IsDungeon())
+    if (player && !player->IsGameMaster() && player->FindMap() && sMapStore.LookupEntry(player->GetMapId())->IsDungeon() &&
+        player->GetMapId() != sConfigMgr->GetOption<uint32>("WarbandCamp.Homestead.MapId", 920))
         player->m_InstanceValid = false;
 }
 

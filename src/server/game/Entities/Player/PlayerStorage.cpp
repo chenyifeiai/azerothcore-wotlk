@@ -7141,7 +7141,7 @@ bool Player::CheckInstanceLoginValid()
     if (!GetMap())
         return false;
 
-    if (!GetMap()->IsDungeon() || IsGameMaster())
+    if (!GetMap()->IsDungeon() || IsGameMaster() || GetMap()->GetId() == sConfigMgr->GetOption<uint32>("WarbandCamp.Homestead.MapId", 920))
         return true;
 
     if (GetMap()->IsRaid())

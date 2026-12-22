@@ -20,6 +20,7 @@
 #include "CellImpl.h"
 #include "Channel.h"
 #include "ChannelMgr.h"
+#include "Config.h"
 #include "Formulas.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
@@ -1464,7 +1465,7 @@ void Player::UpdateEquipSpellsAtFormChange()
 void Player::UpdateHomebindTime(uint32 time)
 {
     // GMs never get homebind timer online
-    if (m_InstanceValid || IsGameMaster())
+    if (m_InstanceValid || IsGameMaster() || GetMapId() == sConfigMgr->GetOption<uint32>("WarbandCamp.Homestead.MapId", 920))
     {
         if (m_HomebindTimer) // instance valid, but timer not reset
         {
