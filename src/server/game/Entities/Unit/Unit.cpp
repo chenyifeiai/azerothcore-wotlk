@@ -3709,22 +3709,28 @@ float Unit::GetUnitCriticalChance(WeaponAttackType attackType, Unit const* victi
     }
 
     // flat aura mods
-    // page4: isolate ONLY Page 4 Shaman Earthwarden Stance (83221) Aura 187 (-6);
+    // page4: isolate ONLY Page 4 Tank Stances (83221 Shaman, 83621 Rogue, 83821 Warlock) Aura 187 (-6);
     // all vanilla Aura 187 sources remain completely untouched.
-    constexpr uint32 PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID = 83221u;
+    auto const isPage4TankCritStance = [](uint32 spellId) constexpr -> bool
+    {
+        return spellId == 83221u || spellId == 83621u || spellId == 83821u;
+    };
+    bool const hasPage4TankCritStance = victim->HasAura(83221u)
+        || victim->HasAura(83621u)
+        || victim->HasAura(83821u);
     int32 vanillaMeleeCritAura = 0;
     int32 page4MeleeCritAura = 0;
     if (attackType == RANGED_ATTACK)
         crit += victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_RANGED_CRIT_CHANCE);
-    else if (victim->HasAura(PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID))
+    else if (hasPage4TankCritStance)
     {
-        vanillaMeleeCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+        vanillaMeleeCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [isPage4TankCritStance](AuraEffect const* aurEff)
         {
-            return aurEff->GetId() != PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+            return !isPage4TankCritStance(aurEff->GetId());
         });
-        page4MeleeCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+        page4MeleeCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [isPage4TankCritStance](AuraEffect const* aurEff)
         {
-            return aurEff->GetId() == PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+            return isPage4TankCritStance(aurEff->GetId());
         });
         crit += vanillaMeleeCritAura;
     }
@@ -9334,15 +9340,18 @@ float Unit::SpellTakenCritChance(Unit const* caster, SpellInfo const* spellProto
         case SPELL_DAMAGE_CLASS_RANGED:
             {
                 // flat aura mods
-                // page4: exclude ONLY Page 4 Shaman Earthwarden Stance (83221) from raw Aura 187;
+                // page4: exclude ONLY Page 4 Tank Stances (83221 Shaman, 83621 Rogue, 83821 Warlock) from raw Aura 187;
                 // all vanilla Aura 187 sources remain untouched.
-                constexpr uint32 PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID = 83221u;
+                auto const isPage4TankCritStanceRaw = [](uint32 spellId) constexpr -> bool
+                {
+                    return spellId == 83221u || spellId == 83621u || spellId == 83821u;
+                };
                 if (attackType == RANGED_ATTACK)
                     crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_RANGED_CRIT_CHANCE);
-                else if (HasAura(PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID))
-                    crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+                else if (HasAura(83221u) || HasAura(83621u) || HasAura(83821u))
+                    crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [isPage4TankCritStanceRaw](AuraEffect const* aurEff)
                     {
-                        return aurEff->GetId() != PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+                        return !isPage4TankCritStanceRaw(aurEff->GetId());
                     });
                 else
                     crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE);
@@ -9381,21 +9390,24 @@ float Unit::SpellTakenCritChance(Unit const* caster, SpellInfo const* spellProto
     if (!spellProto->IsPositive())
         crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE);
 
-    // page4: apply isolated Page 4 Shaman Earthwarden Stance (83221) Aura 187 for yellow melee skills ONLY.
+    // page4: apply isolated Page 4 Tank Stances (83221 Shaman, 83621 Rogue, 83821 Warlock) Aura 187 for yellow melee skills ONLY.
     // Semantics match Page4TalentCoefficients.h (ShouldApplyShamanBossMeleeCritCap + ComputeShamanEffectiveCritReductionPct):
     //   - Excludes spells (SPELL_DAMAGE_CLASS_MAGIC), ranged (SPELL_DAMAGE_CLASS_RANGED / RANGED_ATTACK),
     //     players, player-controlled pets, PVP contexts, non-instance, non-boss, and non-83 attackers;
-    //   - Caps total crit reduction across all sources + 83221 at 5.6%.
-    constexpr uint32 PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID = 83221u;
+    //   - Caps total crit reduction across all sources + Page 4 tank stance at 5.6%.
+    auto const isPage4TankCritStance = [](uint32 spellId) constexpr -> bool
+    {
+        return spellId == 83221u || spellId == 83621u || spellId == 83821u;
+    };
     if (spellProto->DmgClass == SPELL_DAMAGE_CLASS_MELEE
         && attackType != RANGED_ATTACK
         && !spellProto->IsPositive()
         && caster
-        && HasAura(PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID))
+        && (HasAura(83221u) || HasAura(83621u) || HasAura(83821u)))
     {
-        int32 const page4MeleeCritAura = GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+        int32 const page4MeleeCritAura = GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [isPage4TankCritStance](AuraEffect const* aurEff)
         {
-            return aurEff->GetId() == PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+            return isPage4TankCritStance(aurEff->GetId());
         });
 
         if (page4MeleeCritAura < 0)
@@ -9417,9 +9429,9 @@ float Unit::SpellTakenCritChance(Unit const* caster, SpellInfo const* spellProto
                 constexpr float PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT = 5.6f;
                 float otherSourcesCritRedPct = 0.0f;
 
-                int32 const vanillaMeleeCritAura = GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+                int32 const vanillaMeleeCritAura = GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [isPage4TankCritStance](AuraEffect const* aurEff)
                 {
-                    return aurEff->GetId() != PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+                    return !isPage4TankCritStance(aurEff->GetId());
                 });
                 if (vanillaMeleeCritAura < 0)
                     otherSourcesCritRedPct += float(-vanillaMeleeCritAura);
