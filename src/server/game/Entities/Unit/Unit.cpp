@@ -3709,27 +3709,102 @@ float Unit::GetUnitCriticalChance(WeaponAttackType attackType, Unit const* victi
     }
 
     // flat aura mods
+    // page4: isolate ONLY Page 4 Shaman Earthwarden Stance (83221) Aura 187 (-6);
+    // all vanilla Aura 187 sources remain completely untouched.
+    constexpr uint32 PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID = 83221u;
+    int32 vanillaMeleeCritAura = 0;
+    int32 page4MeleeCritAura = 0;
     if (attackType == RANGED_ATTACK)
         crit += victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_RANGED_CRIT_CHANCE);
+    else if (victim->HasAura(PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID))
+    {
+        vanillaMeleeCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+        {
+            return aurEff->GetId() != PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+        });
+        page4MeleeCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+        {
+            return aurEff->GetId() == PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+        });
+        crit += vanillaMeleeCritAura;
+    }
     else
-        crit += victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE);
+    {
+        vanillaMeleeCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE);
+        crit += vanillaMeleeCritAura;
+    }
 
-    crit += victim->GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_CHANCE_FOR_CASTER, [this](AuraEffect const* aurEff)
+    int32 const casterCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_CHANCE_FOR_CASTER, [this](AuraEffect const* aurEff)
     {
        return GetGUID() == aurEff->GetCasterGUID();
     });
+    crit += casterCritAura;
 
     // reduce crit chance from Rating for players
+    float const critBeforeResil = crit;
     if (attackType != RANGED_ATTACK)
         Unit::ApplyResilience(victim, &crit, nullptr, false, CR_CRIT_TAKEN_MELEE);
     else
         Unit::ApplyResilience(victim, &crit, nullptr, false, CR_CRIT_TAKEN_RANGED);
+    float const resilCritRed = std::max(0.0f, critBeforeResil - crit);
 
     // Apply crit chance from defence skill
-    crit += GetCritChanceFromSkillDiff(victim);
+    float const skillDiffCritMod = GetCritChanceFromSkillDiff(victim);
+    crit += skillDiffCritMod;
 
     // xinef: SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE should be calculated at the end
-    crit += victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE);
+    int32 const allCritAura = victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE);
+    crit += allCritAura;
+
+    // page4: apply isolated Page 4 Shaman Earthwarden Stance (83221) Aura 187 BEFORE clamping to 0.
+    // Semantics match Page4TalentCoefficients.h (ShouldApplyShamanBossMeleeCritCap + ComputeShamanEffectiveCritReductionPct):
+    //   - ONLY applies to instance + non-player + non-player-controlled + non-PVP + level-83 boss + MELEE;
+    //   - Total crit reduction across all sources + 83221 is capped at 5.6% (other sources >= 5.6% -> 83221 contributes 0).
+    if (attackType != RANGED_ATTACK && page4MeleeCritAura < 0)
+    {
+        Map const* map = victim->FindMap();
+        bool const victimInInstance = map && (map->IsDungeon() || map->IsRaid());
+        bool const isPvpContext = (map && map->IsBattlegroundOrArena()) || IsPlayer() || (IsPvP() && victim->IsPvP());
+        Creature const* attackerCreature = ToCreature();
+        bool const attackerIsCreatureBoss = attackerCreature && (attackerCreature->isWorldBoss() || attackerCreature->IsDungeonBoss());
+        bool const allowPage4BossMeleeCritCap = !IsPlayer()
+            && !IsControlledByPlayer()
+            && !isPvpContext
+            && victimInInstance
+            && attackerIsCreatureBoss
+            && getLevelForTarget(victim) == 83;
+
+        if (allowPage4BossMeleeCritCap)
+        {
+            constexpr float PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT = 5.6f;
+            float otherSourcesCritRedPct = 0.0f;
+            if (vanillaMeleeCritAura < 0)
+                otherSourcesCritRedPct += float(-vanillaMeleeCritAura);
+            if (casterCritAura < 0)
+                otherSourcesCritRedPct += float(-casterCritAura);
+            otherSourcesCritRedPct += resilCritRed;
+            if (victim->IsPlayer())
+            {
+                int32 const bonusDef = int32(victim->GetDefenseSkillValue(this)) - int32(victim->GetMaxSkillValueForLevel());
+                if (bonusDef > 0)
+                    otherSourcesCritRedPct += float(bonusDef) * 0.04f;
+            }
+            else if (skillDiffCritMod < 0.0f)
+            {
+                otherSourcesCritRedPct += -skillDiffCritMod;
+            }
+            if (allCritAura < 0)
+                otherSourcesCritRedPct += float(-allCritAura);
+
+            if (otherSourcesCritRedPct < PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT)
+            {
+                float const page4CritRedPct = float(-page4MeleeCritAura);
+                float const combined = otherSourcesCritRedPct + page4CritRedPct;
+                float const cappedTotal = combined < PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT ? combined : PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT;
+                crit -= (cappedTotal - otherSourcesCritRedPct);
+            }
+        }
+    }
 
     if (crit < 0.0f)
         crit = 0.0f;
@@ -8272,7 +8347,9 @@ void Unit::SendHealSpellLog(HealInfo const& healInfo, bool critical)
 int32 Unit::HealBySpell(HealInfo& healInfo, bool critical)
 {
     uint32 heal = healInfo.GetHeal();
-    sScriptMgr->ModifyHealReceived(this, healInfo.GetTarget(), heal, healInfo.GetSpellInfo());
+    // page4: fix swapped (healer, target) args to match UnitScript.h:77 & SpellAuraEffects.cpp:6696 (target, healer);
+    // full audit of core+modules (incl. mod-ale ALE_SC.cpp:1315) confirmed 0 implementers adapted to reversed order.
+    sScriptMgr->ModifyHealReceived(healInfo.GetTarget(), this, heal, healInfo.GetSpellInfo());
     healInfo.SetHeal(heal);
 
     // calculate heal absorb and reduce healing
@@ -9257,8 +9334,16 @@ float Unit::SpellTakenCritChance(Unit const* caster, SpellInfo const* spellProto
         case SPELL_DAMAGE_CLASS_RANGED:
             {
                 // flat aura mods
+                // page4: exclude ONLY Page 4 Shaman Earthwarden Stance (83221) from raw Aura 187;
+                // all vanilla Aura 187 sources remain untouched.
+                constexpr uint32 PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID = 83221u;
                 if (attackType == RANGED_ATTACK)
                     crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_RANGED_CRIT_CHANCE);
+                else if (HasAura(PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID))
+                    crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+                    {
+                        return aurEff->GetId() != PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+                    });
                 else
                     crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE);
 
@@ -9295,6 +9380,91 @@ float Unit::SpellTakenCritChance(Unit const* caster, SpellInfo const* spellProto
     // xinef: should be calculated at the end
     if (!spellProto->IsPositive())
         crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE);
+
+    // page4: apply isolated Page 4 Shaman Earthwarden Stance (83221) Aura 187 for yellow melee skills ONLY.
+    // Semantics match Page4TalentCoefficients.h (ShouldApplyShamanBossMeleeCritCap + ComputeShamanEffectiveCritReductionPct):
+    //   - Excludes spells (SPELL_DAMAGE_CLASS_MAGIC), ranged (SPELL_DAMAGE_CLASS_RANGED / RANGED_ATTACK),
+    //     players, player-controlled pets, PVP contexts, non-instance, non-boss, and non-83 attackers;
+    //   - Caps total crit reduction across all sources + 83221 at 5.6%.
+    constexpr uint32 PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID = 83221u;
+    if (spellProto->DmgClass == SPELL_DAMAGE_CLASS_MELEE
+        && attackType != RANGED_ATTACK
+        && !spellProto->IsPositive()
+        && caster
+        && HasAura(PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID))
+    {
+        int32 const page4MeleeCritAura = GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+        {
+            return aurEff->GetId() == PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+        });
+
+        if (page4MeleeCritAura < 0)
+        {
+            Map const* map = FindMap();
+            bool const victimInInstance = map && (map->IsDungeon() || map->IsRaid());
+            bool const isPvpContext = (map && map->IsBattlegroundOrArena()) || caster->IsPlayer() || (caster->IsPvP() && IsPvP());
+            Creature const* attackerCreature = caster->ToCreature();
+            bool const attackerIsCreatureBoss = attackerCreature && (attackerCreature->isWorldBoss() || attackerCreature->IsDungeonBoss());
+            bool const allowPage4BossMeleeCritCap = !caster->IsPlayer()
+                && !caster->IsControlledByPlayer()
+                && !isPvpContext
+                && victimInInstance
+                && attackerIsCreatureBoss
+                && caster->getLevelForTarget(this) == 83;
+
+            if (allowPage4BossMeleeCritCap)
+            {
+                constexpr float PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT = 5.6f;
+                float otherSourcesCritRedPct = 0.0f;
+
+                int32 const vanillaMeleeCritAura = GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE, [](AuraEffect const* aurEff)
+                {
+                    return aurEff->GetId() != PAGE4_SHAMAN_EARTHWARDEN_STANCE_SPELL_ID;
+                });
+                if (vanillaMeleeCritAura < 0)
+                    otherSourcesCritRedPct += float(-vanillaMeleeCritAura);
+
+                int32 const casterCritAura = GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_CHANCE_FOR_CASTER, [caster](AuraEffect const* aurEff)
+                {
+                    return caster->GetGUID() == aurEff->GetCasterGUID();
+                });
+                if (casterCritAura < 0)
+                    otherSourcesCritRedPct += float(-casterCritAura);
+
+                if (!(IsVehicle() && !IsPlayer()))
+                {
+                    Unit const* resilTarget = IsPlayer() ? this : (IsCreature() && GetOwner() && GetOwner()->IsPlayer() ? GetOwner() : nullptr);
+                    if (resilTarget)
+                        otherSourcesCritRedPct += std::max(0.0f, resilTarget->GetMeleeCritChanceReduction());
+                }
+
+                if (IsPlayer())
+                {
+                    int32 const bonusDef = int32(GetDefenseSkillValue(caster)) - int32(GetMaxSkillValueForLevel());
+                    if (bonusDef > 0)
+                        otherSourcesCritRedPct += float(bonusDef) * 0.04f;
+                }
+                else
+                {
+                    float const skillDiffCritMod = caster->GetCritChanceFromSkillDiff(this);
+                    if (skillDiffCritMod < 0.0f)
+                        otherSourcesCritRedPct += -skillDiffCritMod;
+                }
+
+                int32 const allCritAura = GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_SPELL_AND_WEAPON_CRIT_CHANCE);
+                if (allCritAura < 0)
+                    otherSourcesCritRedPct += float(-allCritAura);
+
+                if (otherSourcesCritRedPct < PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT)
+                {
+                    float const page4CritRedPct = float(-page4MeleeCritAura);
+                    float const combined = otherSourcesCritRedPct + page4CritRedPct;
+                    float const cappedTotal = combined < PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT ? combined : PAGE4_SHAMAN_BOSS_CRIT_TOTAL_CAP_PCT;
+                    crit_chance -= (cappedTotal - otherSourcesCritRedPct);
+                }
+            }
+        }
+    }
 
     // xinef: can be negative!
     return crit_chance;

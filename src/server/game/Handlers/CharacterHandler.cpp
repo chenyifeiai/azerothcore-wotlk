@@ -1029,9 +1029,19 @@ void WorldSession::HandlePlayerLoginFromDB(LoginQueryHolder const& holder)
 
     if (pCurrChar->HasAtLoginFlag(AT_LOGIN_RESET_TALENTS))
     {
-        pCurrChar->resetTalents(true);
-        pCurrChar->SendTalentsInfoData(false);              // original talents send already in to SendInitialPacketsBeforeAddToMap, resend reset state
-        ChatHandler(this).SendNotification(LANG_RESET_TALENTS);
+        // page4: check resetTalents(true) return value; notify success only on true,
+        // and log pre-check veto (flag retained) for reconciliation.
+        if (pCurrChar->resetTalents(true))
+        {
+            pCurrChar->SendTalentsInfoData(false);              // original talents send already in to SendInitialPacketsBeforeAddToMap, resend reset state
+            ChatHandler(this).SendNotification(LANG_RESET_TALENTS);
+        }
+        else if (pCurrChar->HasAtLoginFlag(AT_LOGIN_RESET_TALENTS))
+        {
+            LOG_WARN("entities.player.character",
+                "AT_LOGIN_RESET_TALENTS deferred for {} ({}): resetTalents(true) vetoed by pre-check; flag retained for next login reconciliation.",
+                pCurrChar->GetName(), pCurrChar->GetGUID().ToString());
+        }
     }
 
     if (pCurrChar->HasAtLoginFlag(AT_LOGIN_CHECK_ACHIEVS))

@@ -237,6 +237,7 @@ enum PlayerHook
     PLAYERHOOK_ON_GET_TRAINER_SPELL_STATE,
     PLAYERHOOK_ON_AFTER_TRAIN_SPELL,
     PLAYERHOOK_ON_GET_QUEST_MIN_LEVEL,
+    PLAYERHOOK_CAN_RESET_TALENTS, // page4
     PLAYERHOOK_END
 };
 
@@ -291,6 +292,10 @@ public:
 
     // Called when a player's talent points are reset (right before the reset is done)
     virtual void OnPlayerTalentsReset(Player* /*player*/, bool /*noCost*/) { }
+
+    // page4: Called before resetting a player's talents (after empty-check, before clearing talents or charging gold).
+    // Return false to abort the entire talent reset.
+    virtual bool OnPlayerCanResetTalents(Player* /*player*/, bool /*noCost*/) { return true; }
 
     // Called when a player attempts to put a point in a talent.
     virtual bool OnPlayerCanLearnTalent(Player* /*player*/, TalentEntry const* /*talent*/, uint32 /*rank*/) { return true; }

@@ -181,6 +181,10 @@ public:
     //! were appended to the transaction will be respected during execution.
     void DirectCommitTransaction(SQLTransaction<T>& transaction);
 
+    //! Directly executes a transaction and reports whether commit succeeded (false on empty sync pool or error).
+    // page4: mirrors ModuleDatabasePool::TryDirectCommitTransaction (ModuleDatabasePool.h:134)
+    bool TryDirectCommitTransaction(SQLTransaction<T>& transaction);
+
     //! Method used to execute ad-hoc statements in a diverse context.
     //! Will be wrapped in a transaction if valid object is present, otherwise executed standalone.
     void ExecuteOrAppend(SQLTransaction<T>& trans, std::string_view sql);

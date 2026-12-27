@@ -188,6 +188,8 @@ Player::Player(WorldSession* session): Unit(), m_mover(this), _cinematicMgr(*thi
         SetAcceptWhispers(true);
 
     m_usedTalentCount = 0;
+    for (uint8 i = 0; i < MAX_TALENT_SPECS; ++i) // page4
+        m_page4UsedTalentCount[i] = 0;
     m_questRewardTalentCount = 0;
     m_extraBonusTalentCount = 0;
 
@@ -2646,17 +2648,18 @@ void Player::InitTalentForLevel()
 {
     uint32 talentPointsForLevel = CalculateTalentsPoints();
 
-    // if used more than have then reset
-    if (m_usedTalentCount > talentPointsForLevel)
+    // page4 (TBD-01): unify vanilla + active-spec Page 4 usage; never auto-reset on over-cap.
+    // Replaces legacy RBAC_PERM_SKIP_CHECK_MORE_TALENTS_THAN_ALLOWED auto-reset branch;
+    // administrative reclaim must invoke explicit resetTalents(true).
+    uint64 const usedTotal = uint64(m_usedTalentCount) + uint64(GetPage4UsedTalentCount());
+    if (usedTotal > talentPointsForLevel)
     {
-        if (!GetSession()->HasPermission(rbac::RBAC_PERM_SKIP_CHECK_MORE_TALENTS_THAN_ALLOWED))
-            resetTalents(true);
-        else
-            SetFreeTalentPoints(0);
+        // page4: clamp free points to 0, preserve learned talents, lock further learning
+        SetFreeTalentPoints(0);
     }
     // else update amount of free points
     else
-        SetFreeTalentPoints(talentPointsForLevel - m_usedTalentCount);
+        SetFreeTalentPoints(uint32(talentPointsForLevel - usedTotal));
 
     if (!GetSession()->PlayerLoading())
         SendTalentsInfoData(false);                         // update at client
@@ -3816,18 +3819,27 @@ bool Player::resetTalents(bool noResetCost)
         }
     }
 
-    sScriptMgr->OnPlayerTalentsReset(this, noResetCost);
-
-    // xinef: remove at login flag upon talents reset
-    if (HasAtLoginFlag(AT_LOGIN_RESET_TALENTS))
-        RemoveAtLoginFlag(AT_LOGIN_RESET_TALENTS, true);
-
     // xinef: get max available talent points amount
     uint32 talentPointsForLevel = CalculateTalentsPoints();
 
     // xinef: no talent points are used, return
-    if (m_usedTalentCount == 0)
+    // page4: include active-spec Page 4 points so "old=0 + page4>0" is not short-circuited
+    if (m_usedTalentCount == 0 && GetPage4UsedTalentCount() == 0)
+    {
+        // page4: nothing to reset -> clear AT_LOGIN_RESET_TALENTS only (bitmask preserves other at_login flags)
+        if (HasAtLoginFlag(AT_LOGIN_RESET_TALENTS))
+            RemoveAtLoginFlag(AT_LOGIN_RESET_TALENTS, true);
         return false;
+    }
+
+    // page4: pre-check hook after empty-check and before mutating vanilla talents or charging gold;
+    // keep AT_LOGIN_RESET_TALENTS intact on veto so the next login retries the forced reset.
+    if (!sScriptMgr->OnPlayerCanResetTalents(this, noResetCost))
+        return false;
+
+    // page4: pre-check passed -> clear AT_LOGIN_RESET_TALENTS only (does not touch other at_login flags)
+    if (HasAtLoginFlag(AT_LOGIN_RESET_TALENTS))
+        RemoveAtLoginFlag(AT_LOGIN_RESET_TALENTS, true);
 
     m_usedTalentCount = 0;
 
@@ -3894,6 +3906,9 @@ bool Player::resetTalents(bool noResetCost)
         m_resetTalentsCost = resetCost;
         m_resetTalentsTime = GameTime::GetGameTime().count();
     }
+
+    // page4: fire OnPlayerTalentsReset only after confirmed reset & cost deduction
+    sScriptMgr->OnPlayerTalentsReset(this, noResetCost);
 
     return true;
 }

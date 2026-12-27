@@ -32,6 +32,7 @@
 #include "Transaction.h"
 #include "WorldDatabase.h"
 #include <limits>
+#include <errmsg.h> // page4: CR_SERVER_GONE_ERROR / CR_SERVER_LOST / CR_SERVER_LOST_EXTENDED / CR_CONN_HOST_ERROR
 #include <mysqld_error.h>
 #include <sstream>
 #include <vector>
@@ -323,6 +324,76 @@ void DatabaseWorkerPool<T>::DirectCommitTransaction(SQLTransaction<T>& transacti
     transaction->Cleanup();
 
     connection->Unlock();
+}
+
+// page4: bool-returning synchronous transaction commit mirroring ModuleDatabasePool::TryDirectCommitTransaction
+template <class T>
+bool DatabaseWorkerPool<T>::TryDirectCommitTransaction(SQLTransaction<T>& transaction)
+{
+    if (!transaction)
+    {
+        LOG_ERROR("sql.sql", "TryDirectCommitTransaction: failed reason=null_transaction");
+        return false;
+    }
+
+    if (_connections[IDX_SYNCH].empty())
+    {
+        LOG_ERROR("sql.sql", "TryDirectCommitTransaction: failed reason=empty_sync_pool");
+        return false;
+    }
+
+    T* connection = GetFreeConnection();
+    int errorCode = connection->ExecuteTransaction(transaction);
+
+    if (!errorCode)
+    {
+        connection->Unlock();      // OK, operation successful
+        return true;
+    }
+
+    auto isConnectionLostError = [](int code) -> bool
+    {
+        return code == CR_SERVER_GONE_ERROR
+            || code == CR_SERVER_LOST
+            || code == CR_SERVER_LOST_EXTENDED
+            || code == CR_CONN_HOST_ERROR;
+    };
+
+    bool committed = false;
+    int lastErrorCode = errorCode;
+
+    //! Handle MySQL Errno 1213 without extending deadlock to the core itself
+    if (errorCode == ER_LOCK_DEADLOCK)
+    {
+        uint8 constexpr loopBreaker = 5;
+        for (uint8 i = 0; i < loopBreaker; ++i)
+        {
+            lastErrorCode = connection->ExecuteTransaction(transaction);
+            if (!lastErrorCode)
+            {
+                committed = true;
+                break;
+            }
+        }
+    }
+
+    if (!committed)
+    {
+        if (errorCode == -1)
+            LOG_ERROR("sql.sql", "TryDirectCommitTransaction: failed reason=empty_transaction");
+        else if (errorCode == ER_LOCK_DEADLOCK && !isConnectionLostError(lastErrorCode))
+            LOG_ERROR("sql.sql", "TryDirectCommitTransaction: failed reason=deadlock_retry_exhausted errno={}", lastErrorCode);
+        else if (isConnectionLostError(lastErrorCode))
+            LOG_ERROR("sql.sql", "TryDirectCommitTransaction: failed reason=connection_lost errno={} (NOTE: includes both pre-COMMIT disconnect after retries and mid-COMMIT unknown outcome; correlate adjacent sql.sql log)", lastErrorCode);
+        else
+            LOG_ERROR("sql.sql", "TryDirectCommitTransaction: failed reason=sql_error errno={}", lastErrorCode);
+    }
+
+    //! Clean up now.
+    transaction->Cleanup();
+
+    connection->Unlock();
+    return committed;
 }
 
 template <class T>

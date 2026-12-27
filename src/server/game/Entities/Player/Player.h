@@ -1741,6 +1741,12 @@ public:
     std::string const& GetGuildName();
     [[nodiscard]] uint32 GetFreeTalentPoints() const { return GetUInt32Value(PLAYER_CHARACTER_POINTS1); }
     void SetFreeTalentPoints(uint32 points);
+    // page4: read-only accessor for vanilla used talent count (used by module-side OnPlayerCanLearnTalent over-cap lock)
+    [[nodiscard]] uint32 GetUsedTalentCount() const { return m_usedTalentCount; }
+    // page4: dual-spec isolated Page 4 used talent counts with MAX_TALENT_SPECS bounds guard
+    [[nodiscard]] uint32 GetPage4UsedTalentCount() const { return GetPage4UsedTalentCount(m_activeSpec); }
+    [[nodiscard]] uint32 GetPage4UsedTalentCount(uint8 spec) const { return spec < MAX_TALENT_SPECS ? m_page4UsedTalentCount[spec] : 0; }
+    void SetPage4UsedTalentCount(uint8 spec, uint32 count) { if (spec < MAX_TALENT_SPECS) m_page4UsedTalentCount[spec] = count; }
     bool resetTalents(bool noResetCost = false);
     [[nodiscard]] uint32 resetTalentsCost() const;
     bool IsMaxLevel() const;
@@ -2960,6 +2966,7 @@ protected:
     uint32 m_resetTalentsCost;
     time_t m_resetTalentsTime;
     uint32 m_usedTalentCount;
+    uint32 m_page4UsedTalentCount[MAX_TALENT_SPECS]; // page4
     uint32 m_questRewardTalentCount;
     uint32 m_extraBonusTalentCount;
 

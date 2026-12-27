@@ -92,6 +92,11 @@ foreach(SOURCE_MODULE ${MODULES_MODULE_LIST})
         -DMOD_PLAYERBOTS)
   endif()
 
+  # page4: expose MOD_PAGE4_TALENTS_FOUND so mod-ale can register Page 4 Lua bridge methods
+  if (SOURCE_MODULE MATCHES "mod-page4-talents")
+    set(MOD_PAGE4_TALENTS_FOUND 1)
+  endif()
+
   # Build the Graph values
   if(${MODULE_MODULE_VARIABLE} MATCHES "dynamic")
     GetProjectNameOfModuleName(${SOURCE_MODULE} MODULE_SOURCE_PROJECT_NAME)
@@ -381,7 +386,17 @@ if (MOD_PLAYERBOTS_FOUND)
             -DMOD_PLAYERBOTS)
 endif()
 
+# page4: propagate MOD_PAGE4_TALENTS / MOD_ALE_FOUND compile defs inside modules target
+if (MOD_PAGE4_TALENTS_FOUND)
+  target_compile_options(modules
+    PRIVATE
+      -DMOD_PAGE4_TALENTS)
+endif()
+
 if (MOD_ALE_FOUND)
+  target_compile_definitions(modules
+    PRIVATE
+      MOD_ALE_FOUND=1)
   if (APPLE)
     target_compile_definitions(modules
       PUBLIC
