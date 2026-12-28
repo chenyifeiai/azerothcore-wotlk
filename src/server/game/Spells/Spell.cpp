@@ -6447,6 +6447,41 @@ SpellCastResult Spell::CheckCast(bool strict, uint32* param1, uint32* param2)
                     if (GlyphPropertiesEntry const* gp = sGlyphPropertiesStore.LookupEntry(glyphId))
                         if (unitCaster && unitCaster->HasAura(gp->SpellId))
                             return SPELL_FAILED_UNIQUE_GLYPH;
+
+                    // Soulcore: 36-pair mutual exclusion between custom dual-edged Major Glyphs (GP 921..1020)
+                    // and conflicting vanilla Major Glyphs. Same-slot replacement (slot == m_glyphIndex) is allowed.
+                    if (unitCaster && unitCaster->IsPlayer())
+                    {
+                        struct GlyphMutexPair { uint32 a; uint32 b; };
+                        static constexpr GlyphMutexPair kSoulcoreGlyphMutexPairs[] = {
+                            { 925u, 489u }, { 927u, 509u }, { 930u, 502u },
+                            { 935u, 195u }, { 936u, 706u }, { 937u, 189u }, { 938u, 191u }, { 939u, 183u },
+                            { 945u, 356u }, { 947u, 368u }, { 948u, 351u }, { 950u, 691u },
+                            { 956u, 406u }, { 958u, 715u },
+                            { 965u, 710u }, { 966u, 263u }, { 967u, 251u }, { 968u, 264u },
+                            { 977u, 516u }, { 978u, 525u }, { 979u, 529u }, { 980u, 276u },
+                            { 985u, 226u }, { 986u, 213u }, { 987u, 218u }, { 989u, 212u }, { 990u, 737u },
+                            { 995u, 651u }, { 996u, 314u }, { 998u, 697u }, { 1000u, 591u },
+                            { 1005u, 760u }, { 1009u, 272u },
+                            { 1015u, 178u }, { 1019u, 174u }, { 1020u, 672u },
+                        };
+
+                        Player const* plr = unitCaster->ToPlayer();
+                        for (uint8 slot = 0; slot < MAX_GLYPH_SLOT_INDEX; ++slot)
+                        {
+                            if (slot == m_glyphIndex)
+                                continue;
+                            uint32 const existingGp = plr->GetGlyph(slot);
+                            if (!existingGp)
+                                continue;
+                            for (GlyphMutexPair const& mp : kSoulcoreGlyphMutexPairs)
+                            {
+                                if ((glyphId == mp.a && existingGp == mp.b) ||
+                                    (glyphId == mp.b && existingGp == mp.a))
+                                    return SPELL_FAILED_UNIQUE_GLYPH;
+                            }
+                        }
+                    }
                     break;
                 }
             case SPELL_EFFECT_FEED_PET:
