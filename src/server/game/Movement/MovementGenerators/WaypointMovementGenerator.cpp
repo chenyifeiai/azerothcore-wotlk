@@ -70,6 +70,8 @@ void WaypointMovementGenerator<Creature>::DoInitialize(Creature* creature)
 
     if (!i_path)
     {
+        if (!_pathId && (creature->IsPet() || creature->IsSummon() || creature->GetCharmerOrOwnerPlayerOrPlayerItself()))
+            return;
         LOG_ERROR("sql.sql", "WaypointMovementGenerator::DoInitialize: creature {} ({}) doesn't have waypoint path id: {}",
             creature->GetName(), creature->GetGUID().ToString(), _pathId);
         return;

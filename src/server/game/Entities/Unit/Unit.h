@@ -1560,8 +1560,9 @@ public:
             return itr->second;
         return nullptr;
     }
-    void SetVisibleAura(uint8 slot, AuraApplication* aur) { m_visibleAuras[slot] = aur; UpdateAuraForGroup(slot);}
-    void RemoveVisibleAura(uint8 slot) { m_visibleAuras.erase(slot); UpdateAuraForGroup(slot);}
+    void SetVisibleAura(uint8 slot, AuraApplication* aur) { m_visibleAuras[slot] = aur; m_hasDirtyVisibleAuras = true; UpdateAuraForGroup(slot); }
+    void RemoveVisibleAura(uint8 slot) { m_visibleAuras.erase(slot); UpdateAuraForGroup(slot); }
+    void SetVisibleAuraDirty() { m_hasDirtyVisibleAuras = true; }
 
     void ModifyAuraState(AuraStateType flag, bool apply);
     uint32 BuildAuraStateUpdateForTarget(Unit* target) const;
@@ -2205,6 +2206,7 @@ protected:
     float m_weaponDamage[MAX_ATTACK][MAX_WEAPON_DAMAGE_RANGE][MAX_ITEM_PROTO_DAMAGES];
     bool m_canModifyStats;
     VisibleAuraMap m_visibleAuras;
+    bool m_hasDirtyVisibleAuras = true;
 
     float m_speed_rate[MAX_MOVE_TYPE];
 

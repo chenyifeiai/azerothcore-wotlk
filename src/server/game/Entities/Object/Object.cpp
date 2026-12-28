@@ -1409,8 +1409,11 @@ bool WorldObject::IsWithinLOS(float ox, float oy, float oz, VMAP::ModelIgnoreFla
 
 bool WorldObject::IsWithinLOSInMap(WorldObject const* obj, VMAP::ModelIgnoreFlags ignoreFlags, LineOfSightChecks checks, Optional<float> collisionHeight /*= { }*/, Optional<float> combatReach /*= { }*/) const
 {
-   if (!IsInMap(obj))
+    if (!IsInMap(obj))
         return false;
+
+    if (this == obj || (GetPositionX() == obj->GetPositionX() && GetPositionY() == obj->GetPositionY() && std::fabs(GetPositionZ() - obj->GetPositionZ()) <= 2.0f))
+        return true;
 
     float ox, oy, oz;
     if (obj->IsPlayer())
@@ -1821,31 +1824,8 @@ bool WorldObject::CanSeeOrDetect(WorldObject const* obj, bool ignoreStealth, boo
     if (obj->IsAlwaysVisibleFor(this) || CanAlwaysSee(obj))
         return true;
 
-    // Creature scripts
-    if (Creature const* cObj = obj->ToCreature())
-    {
-        if (Player const* player = ToPlayer())
-        {
-            if (cObj->IsAIEnabled && !cObj->AI()->CanBeSeen(player))
-                return false;
-
-            if (!player->CanSeeObjectByVisibilityConditions(obj))
-                return false;
-        }
-    }
-
-    // Gameobject scripts
-    if (GameObject const* goObj = obj->ToGameObject())
-    {
-        if (Player const* player = ToPlayer())
-        {
-            if (!goObj->AI()->CanBeSeen(player))
-                return false;
-
-            if (!player->CanSeeObjectByVisibilityConditions(obj))
-                return false;
-        }
-    }
+    if (obj->IsInvisibleDueToDespawn())
+        return false;
 
     // pussywizard: arena spectator
     if (obj->IsPlayer())
@@ -1909,6 +1889,32 @@ bool WorldObject::CanSeeOrDetect(WorldObject const* obj, bool ignoreStealth, boo
             return false;
     }
 
+    // Creature scripts (moved after cheap distance/despawn rejection)
+    if (Creature const* cObj = obj->ToCreature())
+    {
+        if (Player const* player = ToPlayer())
+        {
+            if (cObj->IsAIEnabled && !cObj->AI()->CanBeSeen(player))
+                return false;
+
+            if (!player->CanSeeObjectByVisibilityConditions(obj))
+                return false;
+        }
+    }
+
+    // Gameobject scripts (moved after cheap distance/despawn rejection)
+    if (GameObject const* goObj = obj->ToGameObject())
+    {
+        if (Player const* player = ToPlayer())
+        {
+            if (!goObj->AI()->CanBeSeen(player))
+                return false;
+
+            if (!player->CanSeeObjectByVisibilityConditions(obj))
+                return false;
+        }
+    }
+
     // GM visibility off or hidden NPC
     if (!obj->m_serverSideVisibility.GetValue(SERVERSIDE_VISIBILITY_GM))
     {
@@ -1936,9 +1942,6 @@ bool WorldObject::CanSeeOrDetect(WorldObject const* obj, bool ignoreStealth, boo
         else
             return false;
     }
-
-    if (obj->IsInvisibleDueToDespawn())
-        return false;
 
     // pussywizard: arena spectator
     if (this->IsPlayer())

@@ -1592,23 +1592,22 @@ bool Map::isInLineOfSight(float x1, float y1, float z1, float x2, float y2, floa
         }
     }
 
-    if ((checks & LINEOFSIGHT_CHECK_VMAP) && !_mapCollisionData.GetStaticTree().isInLineOfSight(x1, y1, z1, x2, y2, z2, ignoreFlags))
-    {
-        return false;
-    }
-
+    // Check lightweight dynamic GameObject tree first so doors/walls reject cheaply before full static VMap traversal
     if (sWorld->getBoolConfig(CONFIG_CHECK_GOBJECT_LOS) && (checks & LINEOFSIGHT_CHECK_GOBJECT_ALL))
     {
-        ignoreFlags = VMAP::ModelIgnoreFlags::Nothing;
-        if (!(checks & LINEOFSIGHT_CHECK_GOBJECT_M2))
-        {
-            ignoreFlags = VMAP::ModelIgnoreFlags::M2;
-        }
+        VMAP::ModelIgnoreFlags dynIgnoreFlags = (checks & LINEOFSIGHT_CHECK_GOBJECT_M2)
+            ? VMAP::ModelIgnoreFlags::Nothing
+            : VMAP::ModelIgnoreFlags::M2;
 
-        if (!_mapCollisionData.GetDynamicTree().isInLineOfSight(x1, y1, z1, x2, y2, z2, phasemask, ignoreFlags))
+        if (!_mapCollisionData.GetDynamicTree().isInLineOfSight(x1, y1, z1, x2, y2, z2, phasemask, dynIgnoreFlags))
         {
             return false;
         }
+    }
+
+    if ((checks & LINEOFSIGHT_CHECK_VMAP) && !_mapCollisionData.GetStaticTree().isInLineOfSight(x1, y1, z1, x2, y2, z2, ignoreFlags))
+    {
+        return false;
     }
 
     return true;

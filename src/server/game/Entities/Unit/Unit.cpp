@@ -3912,22 +3912,25 @@ void Unit::_UpdateSpells(uint32 time)
         if (!aura->IsRemoved())
             aura->UpdateOwner(time, this);
 
-    // remove expired auras - do that after updates(used in scripts?)
-    for (AuraMap::iterator i = m_ownedAuras.begin(); i != m_ownedAuras.end();)
+    // remove expired or orphaned channeled auras using the already-filtered tickable snapshot
+    // (avoids walking the entire 50+ node m_ownedAuras multimap a second time every 20ms tick)
+    for (Aura* aura : m_auraUpdateSnapshot)
     {
-        if (i->second->CanSkipTickUpdate())
-            ++i;
-        else if (i->second->IsExpired())
-            RemoveOwnedAura(i, AURA_REMOVE_BY_EXPIRE);
-        else if (i->second->GetSpellInfo()->IsChanneled() && i->second->GetCasterGUID() != GetGUID() && !ObjectAccessor::GetWorldObject(*this, i->second->GetCasterGUID()))
-            RemoveOwnedAura(i, AURA_REMOVE_BY_CANCEL); // remove channeled auras when caster is not on the same map
-        else
-            ++i;
+        if (aura->IsRemoved())
+            continue;
+        if (aura->IsExpired())
+            RemoveOwnedAura(aura, AURA_REMOVE_BY_EXPIRE);
+        else if (aura->GetSpellInfo()->IsChanneled() && aura->GetCasterGUID() != GetGUID() && !ObjectAccessor::GetWorldObject(*this, aura->GetCasterGUID()))
+            RemoveOwnedAura(aura, AURA_REMOVE_BY_CANCEL); // remove channeled auras when caster is not on the same map
     }
 
-    for (VisibleAuraMap::iterator itr = m_visibleAuras.begin(); itr != m_visibleAuras.end(); ++itr)
-        if (itr->second->IsNeedClientUpdate())
-            itr->second->ClientUpdate();
+    if (m_hasDirtyVisibleAuras)
+    {
+        m_hasDirtyVisibleAuras = false;
+        for (VisibleAuraMap::iterator itr = m_visibleAuras.begin(); itr != m_visibleAuras.end(); ++itr)
+            if (itr->second->IsNeedClientUpdate())
+                itr->second->ClientUpdate();
+    }
 
     _DeleteRemovedAuras();
 

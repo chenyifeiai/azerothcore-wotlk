@@ -533,6 +533,8 @@ void MotionMaster::MovePath(uint32 path_id, ForcedMovement forcedMovement, PathS
 
     if (path == nullptr)
     {
+        if (!path_id && (_owner->IsPet() || _owner->IsSummon() || _owner->GetCharmerOrOwnerPlayerOrPlayerItself()))
+            return;
         LOG_ERROR("sql.sql", "WaypointMovementGenerator::LoadPath: creature {} ({}) doesn't have waypoint path id: {} pathSource: {}",
             _owner->GetName(), _owner->GetGUID().ToString(), path_id, pathSource);
         return;

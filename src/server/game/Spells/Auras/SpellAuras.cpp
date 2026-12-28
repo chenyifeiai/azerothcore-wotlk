@@ -1305,6 +1305,13 @@ void Aura::GetApplicationList(std::list<AuraApplication*>& applicationList) cons
     }
 }
 
+void AuraApplication::SetNeedClientUpdate()
+{
+    _needClientUpdate = true;
+    if (_target)
+        _target->SetVisibleAuraDirty();
+}
+
 void Aura::SetNeedClientUpdateForTargets() const
 {
     for (ApplicationMap::const_iterator appIter = m_applications.begin(); appIter != m_applications.end(); ++appIter)

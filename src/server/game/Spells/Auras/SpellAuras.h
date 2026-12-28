@@ -73,7 +73,7 @@ public:
     void SetRemoveMode(AuraRemoveMode mode) { _removeMode = mode; }
     AuraRemoveMode GetRemoveMode() const {return _removeMode;}
 
-    void SetNeedClientUpdate() { _needClientUpdate = true;}
+    void SetNeedClientUpdate();
     bool IsNeedClientUpdate() const { return _needClientUpdate;}
     void BuildUpdatePacket(ByteBuffer& data, bool remove) const;
     void ClientUpdate(bool remove = false);
