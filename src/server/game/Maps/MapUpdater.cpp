@@ -21,7 +21,9 @@
 #include "Log.h"
 #include "Map.h"
 #include "MapMgr.h"
+#include "MapPerfDiag.h"
 #include "Metric.h"
+#include <chrono>
 
 class UpdateRequest
 {
@@ -35,15 +37,25 @@ public:
 class MapUpdateRequest : public UpdateRequest
 {
 public:
-    MapUpdateRequest(Map& m, MapUpdater& u, uint32 d, uint32 sd)
-        : m_map(m), m_updater(u), m_diff(d), s_diff(sd)
+    MapUpdateRequest(Map& m, MapUpdater& u, uint32 d, uint32 sd, MapTaskTimingSlot* slot)
+        : m_map(m), m_updater(u), m_diff(d), s_diff(sd), m_timingSlot(slot)
     {
     }
 
     void call() override
     {
+        if (m_timingSlot)
+        {
+            m_timingSlot->startUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
         METRIC_TIMER("map_update_time_diff", METRIC_TAG("map_id", std::to_string(m_map.GetId())));
         m_map.Update(m_diff, s_diff);
+        if (m_timingSlot)
+        {
+            m_timingSlot->endUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
         m_updater.update_finished();
     }
 
@@ -52,6 +64,7 @@ private:
     MapUpdater& m_updater;
     uint32 m_diff;
     uint32 s_diff;
+    MapTaskTimingSlot* m_timingSlot;
 };
 
 class MapPreloadRequest : public UpdateRequest
@@ -138,9 +151,9 @@ void MapUpdater::schedule_task(UpdateRequest* request)
     _queue.Push(request);
 }
 
-void MapUpdater::schedule_update(Map& map, uint32 diff, uint32 s_diff)
+void MapUpdater::schedule_update(Map& map, uint32 diff, uint32 s_diff, MapTaskTimingSlot* timingSlot)
 {
-    schedule_task(new MapUpdateRequest(map, *this, diff, s_diff));
+    schedule_task(new MapUpdateRequest(map, *this, diff, s_diff, timingSlot));
 }
 
 void MapUpdater::schedule_map_preload(uint32 mapid)

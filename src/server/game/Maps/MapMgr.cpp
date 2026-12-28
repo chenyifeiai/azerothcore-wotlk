@@ -16,6 +16,7 @@
  */
 
 #include "MapMgr.h"
+#include "MapPerfDiag.h"
 #include "Config.h"
 #include "Chat.h"
 #include "DatabaseEnv.h"
@@ -36,8 +37,184 @@
 #include "Transport.h"
 #include "World.h"
 #include "WorldPacket.h"
+#include <algorithm>
+#include <chrono>
+#include <unordered_map>
 #include <utility>
 #include <vector>
+
+namespace
+{
+    struct MapPerfBucket
+    {
+        uint32 count = 0;
+        uint64 sumWaitUs = 0;
+        uint32 maxWaitUs = 0;
+        uint64 sumExecUs = 0;
+        uint32 maxExecUs = 0;
+
+        void Record(uint32 waitUs, uint32 execUs)
+        {
+            ++count;
+            sumWaitUs += waitUs;
+            if (waitUs > maxWaitUs)
+                maxWaitUs = waitUs;
+            sumExecUs += execUs;
+            if (execUs > maxExecUs)
+                maxExecUs = execUs;
+        }
+
+        void Reset()
+        {
+            count = 0;
+            sumWaitUs = 0;
+            maxWaitUs = 0;
+            sumExecUs = 0;
+            maxExecUs = 0;
+        }
+    };
+
+    inline int64 SteadyNowUs()
+    {
+        return std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    inline uint64 MapPerfKey(uint32 mapId, uint32 instanceId)
+    {
+        return (static_cast<uint64>(mapId) << 32) | static_cast<uint64>(instanceId);
+    }
+
+    MapTickDiagSnapshot g_lastMapTickDiag;
+    std::unordered_map<uint64, uint32> g_mapEmaExecUs;
+    std::vector<MapTaskTimingSlot> g_tickSlots;
+
+    bool g_sortMapsByCost = true;
+    int64 g_lastSortCfgRefreshUs = 0;
+
+    int64 g_summaryStartUs = 0;
+    uint32 g_sumTicks = 0;
+    uint32 g_cntGe250 = 0;
+    uint32 g_cntGe500 = 0;
+    uint32 g_cntGe1000 = 0;
+    uint64 g_sumWorldMs = 0;
+    uint32 g_maxWorldMs = 0;
+    uint64 g_sumSessionsMs = 0;
+    uint32 g_maxSessionsMs = 0;
+    uint64 g_sumLfg0Ms = 0;
+    uint32 g_maxLfg0Ms = 0;
+    uint64 g_sumMapWallMs = 0;
+    uint32 g_maxMapWallMs = 0;
+    uint64 g_sumDelayedMs = 0;
+    uint32 g_maxDelayedMs = 0;
+    uint64 g_sumBgMs = 0;
+    uint32 g_maxBgMs = 0;
+    uint64 g_sumCbMs = 0;
+    uint32 g_maxCbMs = 0;
+    uint64 g_sumScriptsMs = 0;
+    uint32 g_maxScriptsMs = 0;
+    uint64 g_sumAucMs = 0;
+    uint32 g_maxAucMs = 0;
+    uint32 g_maxQWaitOverallMs = 0;
+    MapPerfBucket g_bucketMap1;
+    MapPerfBucket g_bucketMap0;
+    MapPerfBucket g_bucketMap571;
+    MapPerfBucket g_bucketMap530;
+    MapPerfBucket g_bucketBg;
+}
+
+MapTickDiagSnapshot const& GetLastMapTickDiag()
+{
+    return g_lastMapTickDiag;
+}
+
+void RecordMapPerfSummaryIfDue(uint32 worldTotalMs, uint32 sessionsMs, uint32 lfg0Ms,
+                               uint32 bgMs, uint32 callbacksMs, uint32 scriptsMs,
+                               uint32 auctionMailMs)
+{
+    int64 const nowUs = SteadyNowUs();
+    if (g_summaryStartUs == 0)
+        g_summaryStartUs = nowUs;
+
+    ++g_sumTicks;
+    if (worldTotalMs >= 250)
+        ++g_cntGe250;
+    if (worldTotalMs >= 500)
+        ++g_cntGe500;
+    if (worldTotalMs >= 1000)
+        ++g_cntGe1000;
+
+    g_sumWorldMs += worldTotalMs;
+    if (worldTotalMs > g_maxWorldMs) g_maxWorldMs = worldTotalMs;
+    g_sumSessionsMs += sessionsMs;
+    if (sessionsMs > g_maxSessionsMs) g_maxSessionsMs = sessionsMs;
+    g_sumLfg0Ms += lfg0Ms;
+    if (lfg0Ms > g_maxLfg0Ms) g_maxLfg0Ms = lfg0Ms;
+    g_sumMapWallMs += g_lastMapTickDiag.parallelWallMs;
+    if (g_lastMapTickDiag.parallelWallMs > g_maxMapWallMs) g_maxMapWallMs = g_lastMapTickDiag.parallelWallMs;
+    g_sumDelayedMs += g_lastMapTickDiag.delayedMs;
+    if (g_lastMapTickDiag.delayedMs > g_maxDelayedMs) g_maxDelayedMs = g_lastMapTickDiag.delayedMs;
+    g_sumBgMs += bgMs;
+    if (bgMs > g_maxBgMs) g_maxBgMs = bgMs;
+    g_sumCbMs += callbacksMs;
+    if (callbacksMs > g_maxCbMs) g_maxCbMs = callbacksMs;
+    g_sumScriptsMs += scriptsMs;
+    if (scriptsMs > g_maxScriptsMs) g_maxScriptsMs = scriptsMs;
+    g_sumAucMs += auctionMailMs;
+    if (auctionMailMs > g_maxAucMs) g_maxAucMs = auctionMailMs;
+    if (g_lastMapTickDiag.maxQueueWaitMs > g_maxQWaitOverallMs)
+        g_maxQWaitOverallMs = g_lastMapTickDiag.maxQueueWaitMs;
+
+    if (nowUs - g_summaryStartUs < 60000000LL || g_sumTicks == 0)
+        return;
+
+    auto avgMs = [](uint64 sum, uint32 cnt) -> uint32 {
+        return cnt ? static_cast<uint32>(sum / cnt) : 0u;
+    };
+    auto avgUsToMs = [](uint64 sumUs, uint32 cnt) -> uint32 {
+        return cnt ? static_cast<uint32>((sumUs / cnt) / 1000ULL) : 0u;
+    };
+
+    LOG_INFO("server.worldserver",
+        "[PerfProbe][Summary60s] ticks={} ge250={} ge500={} ge1000={} sortByCost={} "
+        "world(avg={} max={}) sess(avg={} max={}) lfg0(avg={} max={}) mapWall(avg={} max={}) "
+        "delayed(avg={} max={}) bg(avg={} max={}) cb(avg={} max={}) scripts(avg={} max={}) auc(avg={} max={}) maxQWait={}ms | "
+        "map1(n={} w={}/{}ms e={}/{}ms) map0(n={} w={}/{}ms e={}/{}ms) "
+        "map571(n={} w={}/{}ms e={}/{}ms) map530(n={} w={}/{}ms e={}/{}ms) bgMaps(n={} w={}/{}ms e={}/{}ms)",
+        g_sumTicks, g_cntGe250, g_cntGe500, g_cntGe1000, g_sortMapsByCost ? 1 : 0,
+        avgMs(g_sumWorldMs, g_sumTicks), g_maxWorldMs,
+        avgMs(g_sumSessionsMs, g_sumTicks), g_maxSessionsMs,
+        avgMs(g_sumLfg0Ms, g_sumTicks), g_maxLfg0Ms,
+        avgMs(g_sumMapWallMs, g_sumTicks), g_maxMapWallMs,
+        avgMs(g_sumDelayedMs, g_sumTicks), g_maxDelayedMs,
+        avgMs(g_sumBgMs, g_sumTicks), g_maxBgMs,
+        avgMs(g_sumCbMs, g_sumTicks), g_maxCbMs,
+        avgMs(g_sumScriptsMs, g_sumTicks), g_maxScriptsMs,
+        avgMs(g_sumAucMs, g_sumTicks), g_maxAucMs,
+        g_maxQWaitOverallMs,
+        g_bucketMap1.count, avgUsToMs(g_bucketMap1.sumWaitUs, g_bucketMap1.count), g_bucketMap1.maxWaitUs / 1000U,
+        avgUsToMs(g_bucketMap1.sumExecUs, g_bucketMap1.count), g_bucketMap1.maxExecUs / 1000U,
+        g_bucketMap0.count, avgUsToMs(g_bucketMap0.sumWaitUs, g_bucketMap0.count), g_bucketMap0.maxWaitUs / 1000U,
+        avgUsToMs(g_bucketMap0.sumExecUs, g_bucketMap0.count), g_bucketMap0.maxExecUs / 1000U,
+        g_bucketMap571.count, avgUsToMs(g_bucketMap571.sumWaitUs, g_bucketMap571.count), g_bucketMap571.maxWaitUs / 1000U,
+        avgUsToMs(g_bucketMap571.sumExecUs, g_bucketMap571.count), g_bucketMap571.maxExecUs / 1000U,
+        g_bucketMap530.count, avgUsToMs(g_bucketMap530.sumWaitUs, g_bucketMap530.count), g_bucketMap530.maxWaitUs / 1000U,
+        avgUsToMs(g_bucketMap530.sumExecUs, g_bucketMap530.count), g_bucketMap530.maxExecUs / 1000U,
+        g_bucketBg.count, avgUsToMs(g_bucketBg.sumWaitUs, g_bucketBg.count), g_bucketBg.maxWaitUs / 1000U,
+        avgUsToMs(g_bucketBg.sumExecUs, g_bucketBg.count), g_bucketBg.maxExecUs / 1000U);
+
+    g_summaryStartUs = nowUs;
+    g_sumTicks = g_cntGe250 = g_cntGe500 = g_cntGe1000 = 0;
+    g_sumWorldMs = g_sumSessionsMs = g_sumLfg0Ms = g_sumMapWallMs = g_sumDelayedMs = 0;
+    g_sumBgMs = g_sumCbMs = g_sumScriptsMs = g_sumAucMs = 0;
+    g_maxWorldMs = g_maxSessionsMs = g_maxLfg0Ms = g_maxMapWallMs = g_maxDelayedMs = 0;
+    g_maxBgMs = g_maxCbMs = g_maxScriptsMs = g_maxAucMs = g_maxQWaitOverallMs = 0;
+    g_bucketMap1.Reset();
+    g_bucketMap0.Reset();
+    g_bucketMap571.Reset();
+    g_bucketMap530.Reset();
+    g_bucketBg.Reset();
+}
 
 MapMgr::MapMgr()
 {
@@ -256,6 +433,14 @@ void MapMgr::Update(uint32 diff)
     for (uint8 i = 0; i < 4; ++i)
         i_timer[i].Update(diff);
 
+    int64 const cfgNowUs = SteadyNowUs();
+    if (g_lastSortCfgRefreshUs == 0 || cfgNowUs - g_lastSortCfgRefreshUs >= 5000000LL)
+    {
+        g_sortMapsByCost = sConfigMgr->GetOption<bool>("Performance.SortMapsByCost", true);
+        g_lastSortCfgRefreshUs = cfgNowUs;
+    }
+
+    uint8 const currentStep = mapUpdateStep;
     // Pick the maps before the first job is queued, workers write what HasPartialUpdateWork() reads
     std::vector<std::pair<Map*, uint32>> mapUpdates;
     MapMapType::iterator iter = i_maps.begin();
@@ -266,30 +451,123 @@ void MapMgr::Update(uint32 diff)
             mapUpdates.emplace_back(iter->second, uint32(full ? i_timer[mapUpdateStep].GetCurrent() : 0));
     }
 
-    // pussywizard: lfg compatibles update, schedule before maps so it is processed from the very beginning
-    //if (mapUpdateStep == 0)
+    if (g_sortMapsByCost && mapUpdates.size() > 1)
     {
-        if (m_updater.activated())
-        {
-            m_updater.schedule_lfg_update(diff);
-        }
-        else
-        {
-            sLFGMgr->Update(diff, 1);
-        }
+        std::stable_sort(mapUpdates.begin(), mapUpdates.end(),
+            [](std::pair<Map*, uint32> const& a, std::pair<Map*, uint32> const& b)
+            {
+                bool const aFull = a.second > 0;
+                bool const bFull = b.second > 0;
+                if (aFull != bFull)
+                    return aFull;
+                auto const itA = g_mapEmaExecUs.find(MapPerfKey(a.first->GetId(), a.first->GetInstanceId()));
+                auto const itB = g_mapEmaExecUs.find(MapPerfKey(b.first->GetId(), b.first->GetInstanceId()));
+                uint32 const costA = itA != g_mapEmaExecUs.end() ? itA->second : 0u;
+                uint32 const costB = itB != g_mapEmaExecUs.end() ? itB->second : 0u;
+                return costA > costB;
+            });
     }
 
-    for (auto const& [map, mapDiff] : mapUpdates)
+    g_tickSlots.resize(mapUpdates.size());
+    int64 const parallelStartUs = SteadyNowUs();
+    int64 lfg1Us = 0;
+
+    // pussywizard: lfg compatibles update, schedule before maps so it is processed from the very beginning
+    if (m_updater.activated())
     {
+        m_updater.schedule_lfg_update(diff);
+    }
+    else
+    {
+        int64 const l0 = SteadyNowUs();
+        sLFGMgr->Update(diff, 1);
+        lfg1Us = SteadyNowUs() - l0;
+    }
+
+    for (size_t idx = 0; idx < mapUpdates.size(); ++idx)
+    {
+        Map* map = mapUpdates[idx].first;
+        uint32 const mapDiff = mapUpdates[idx].second;
+        MapTaskTimingSlot& slot = g_tickSlots[idx];
+        slot.mapId = map->GetId();
+        slot.instanceId = map->GetInstanceId();
+        slot.playerCount = map->GetPlayersCountExceptGMs();
+        slot.isFull = mapDiff > 0;
+        slot.isBg = map->IsBattlegroundOrArena();
+        slot.queuedUs = SteadyNowUs();
+        slot.startUs = 0;
+        slot.endUs = 0;
+
         if (m_updater.activated())
-            m_updater.schedule_update(*map, mapDiff, diff);
+            m_updater.schedule_update(*map, mapDiff, diff, &slot);
         else
+        {
+            slot.startUs = slot.queuedUs;
             map->Update(mapDiff, diff);
+            slot.endUs = SteadyNowUs();
+        }
     }
 
     if (m_updater.activated())
         m_updater.wait();
 
+    int64 const parallelEndUs = SteadyNowUs();
+
+    g_lastMapTickDiag.step = currentStep;
+    g_lastMapTickDiag.scheduledMaps = static_cast<uint32>(mapUpdates.size());
+    g_lastMapTickDiag.lfg1Ms = static_cast<uint32>(std::max<int64>(0, lfg1Us) / 1000LL);
+    g_lastMapTickDiag.parallelWallMs = static_cast<uint32>(std::max<int64>(0, parallelEndUs - parallelStartUs) / 1000LL);
+    g_lastMapTickDiag.maxQueueWaitMs = 0;
+    g_lastMapTickDiag.topCount = 0;
+
+    for (size_t idx = 0; idx < g_tickSlots.size(); ++idx)
+    {
+        MapTaskTimingSlot const& slot = g_tickSlots[idx];
+        if (slot.startUs <= 0 || slot.endUs <= 0)
+            continue;
+        uint32 const waitUs = static_cast<uint32>(std::max<int64>(0, slot.startUs - slot.queuedUs));
+        uint32 const execUs = static_cast<uint32>(std::max<int64>(0, slot.endUs - slot.startUs));
+        uint32 const waitMs = waitUs / 1000U;
+        if (waitMs > g_lastMapTickDiag.maxQueueWaitMs)
+            g_lastMapTickDiag.maxQueueWaitMs = waitMs;
+
+        if (slot.isFull)
+        {
+            uint64 const key = MapPerfKey(slot.mapId, slot.instanceId);
+            auto it = g_mapEmaExecUs.find(key);
+            if (it == g_mapEmaExecUs.end())
+                g_mapEmaExecUs.emplace(key, execUs);
+            else
+                it->second = (it->second * 3U + execUs) / 4U;
+
+            if (slot.mapId == 1) g_bucketMap1.Record(waitUs, execUs);
+            else if (slot.mapId == 0) g_bucketMap0.Record(waitUs, execUs);
+            else if (slot.mapId == 571) g_bucketMap571.Record(waitUs, execUs);
+            else if (slot.mapId == 530) g_bucketMap530.Record(waitUs, execUs);
+            else if (slot.isBg) g_bucketBg.Record(waitUs, execUs);
+        }
+
+        uint32 const totalMs = (waitUs + execUs) / 1000U;
+        uint8 insertPos = g_lastMapTickDiag.topCount;
+        for (uint8 t = 0; t < g_lastMapTickDiag.topCount; ++t)
+        {
+            if (totalMs > (g_lastMapTickDiag.top[t].waitMs + g_lastMapTickDiag.top[t].execMs))
+            {
+                insertPos = t;
+                break;
+            }
+        }
+        if (insertPos < 4)
+        {
+            uint8 const newCount = std::min<uint8>(4, g_lastMapTickDiag.topCount + 1);
+            for (int t = newCount - 1; t > insertPos; --t)
+                g_lastMapTickDiag.top[t] = g_lastMapTickDiag.top[t - 1];
+            g_lastMapTickDiag.top[insertPos] = { slot.mapId, slot.instanceId, slot.playerCount, waitMs, execUs / 1000U, slot.isFull };
+            g_lastMapTickDiag.topCount = newCount;
+        }
+    }
+
+    int64 const delayedStartUs = SteadyNowUs();
     if (mapUpdateStep < 3)
     {
         for (iter = i_maps.begin(); iter != i_maps.end(); ++iter)
@@ -308,6 +586,8 @@ void MapMgr::Update(uint32 diff)
         mapUpdateStep = 0;
         i_timer[3].SetCurrent(0);
     }
+
+    g_lastMapTickDiag.delayedMs = static_cast<uint32>(std::max<int64>(0, SteadyNowUs() - delayedStartUs) / 1000LL);
 }
 
 void MapMgr::DoDelayedMovesAndRemoves()

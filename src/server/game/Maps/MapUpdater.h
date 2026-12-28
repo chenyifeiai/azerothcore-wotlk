@@ -25,6 +25,7 @@
 #include <atomic>
 
 class Map;
+struct MapTaskTimingSlot;
 class UpdateRequest;
 
 class MapUpdater
@@ -34,7 +35,7 @@ public:
     ~MapUpdater() = default;
 
     void schedule_task(UpdateRequest* request);
-    void schedule_update(Map& map, uint32 diff, uint32 s_diff);
+    void schedule_update(Map& map, uint32 diff, uint32 s_diff, MapTaskTimingSlot* timingSlot = nullptr);
     void schedule_map_preload(uint32 mapid);
     void schedule_lfg_update(uint32 diff);
     void wait();

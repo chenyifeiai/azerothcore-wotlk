@@ -58,6 +58,9 @@
 #include "ItemEnchantmentMgr.h"
 #include "LFGMgr.h"
 #include "Language.h"
+#include "MapPerfDiag.h"
+#include "StringFormat.h"
+#include <chrono>
 #include "Log.h"
 #include "LootItemStorage.h"
 #include "LootMgr.h"
@@ -1132,6 +1135,12 @@ void World::DetectDBCLang()
 void World::Update(uint32 diff)
 {
     METRIC_TIMER("world_update_time_total");
+    auto const perfWorldStart = std::chrono::steady_clock::now();
+    uint32 perfAucMs = 0, perfSessMs = 0, perfLfg0Ms = 0, perfBgMs = 0, perfCbMs = 0, perfScriptsMs = 0;
+    auto perfMsSince = [](std::chrono::steady_clock::time_point const& t0) -> uint32 {
+        return static_cast<uint32>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t0).count());
+    };
 
     ///- Update the game time and check for shutdown time
     _UpdateGameTime();
@@ -1213,19 +1222,22 @@ void World::Update(uint32 diff)
 
     {
         // pussywizard: handle expired auctions, auctions expired when realm was offline are also handled here (not during loading when many required things aren't loaded yet)
+        auto const t0 = std::chrono::steady_clock::now();
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update expired auctions"));
         sAuctionMgr->Update(diff);
+        if (currentGameTime > _mail_expire_check_timer)
+        {
+            sMailMgr->ReturnOrDeleteOldMails(true);
+            _mail_expire_check_timer = currentGameTime + 6h;
+        }
+        perfAucMs = perfMsSince(t0);
     }
 
-    if (currentGameTime > _mail_expire_check_timer)
     {
-        sMailMgr->ReturnOrDeleteOldMails(true);
-        _mail_expire_check_timer = currentGameTime + 6h;
-    }
-
-    {
+        auto const t0 = std::chrono::steady_clock::now();
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update sessions"));
         sWorldSessionMgr->UpdateSessions(diff);
+        perfSessMs = perfMsSince(t0);
     }
 
     /// <li> Clean logs table
@@ -1245,8 +1257,10 @@ void World::Update(uint32 diff)
     }
 
     {
+        auto const t0 = std::chrono::steady_clock::now();
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update LFG 0"));
         sLFGMgr->Update(diff, 0); // pussywizard: remove obsolete stuff before finding compatibility during map update
+        perfLfg0Ms = perfMsSince(t0);
     }
 
     {
@@ -1267,6 +1281,7 @@ void World::Update(uint32 diff)
         }
     }
 
+    auto const perfBgStart = std::chrono::steady_clock::now();
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update battlegrounds"));
         sBattlegroundMgr->Update(diff);
@@ -1291,11 +1306,14 @@ void World::Update(uint32 diff)
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update LFG 2"));
         sLFGMgr->Update(diff, 2); // pussywizard: handle created proposals
     }
+    perfBgMs = perfMsSince(perfBgStart);
 
     {
+        auto const t0 = std::chrono::steady_clock::now();
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Process query callbacks"));
         // execute callbacks from sql queries that were queued recently
         ProcessQueryCallbacks();
+        perfCbMs = perfMsSince(t0);
     }
 
     /// <li> Update uptime table
@@ -1341,6 +1359,7 @@ void World::Update(uint32 diff)
         sScriptMgr->OnModuleDatabasesKeepAlive();
     }
 
+    auto const perfScriptsStart = std::chrono::steady_clock::now();
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update instance reset times"));
         // update the instance reset times
@@ -1356,6 +1375,39 @@ void World::Update(uint32 diff)
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update world scripts"));
         sScriptMgr->OnWorldUpdate(diff);
+    }
+    perfScriptsMs = perfMsSince(perfScriptsStart);
+
+    {
+        uint32 const perfWorldTotalMs = perfMsSince(perfWorldStart);
+        static uint32 s_slowTickThresholdMs = 400;
+        static std::chrono::steady_clock::time_point s_lastSlowCfgCheck{};
+        auto const nowTp = std::chrono::steady_clock::now();
+        if (s_lastSlowCfgCheck.time_since_epoch().count() == 0 || nowTp - s_lastSlowCfgCheck >= std::chrono::seconds(5))
+        {
+            s_slowTickThresholdMs = sConfigMgr->GetOption<uint32>("Performance.SlowTickLogThresholdMs", 400);
+            s_lastSlowCfgCheck = nowTp;
+        }
+        MapTickDiagSnapshot const& diag = GetLastMapTickDiag();
+        if (s_slowTickThresholdMs > 0 && perfWorldTotalMs >= s_slowTickThresholdMs)
+        {
+            std::string topMaps;
+            topMaps.reserve(128);
+            for (uint8 t = 0; t < diag.topCount; ++t)
+            {
+                if (!topMaps.empty())
+                    topMaps.push_back(' ');
+                topMaps += Acore::StringFormat("{}:{}(p={} f={} w={} e={}ms)",
+                    diag.top[t].mapId, diag.top[t].instanceId, diag.top[t].players,
+                    diag.top[t].isFull ? 1 : 0, diag.top[t].waitMs, diag.top[t].execMs);
+            }
+            LOG_INFO("server.worldserver",
+                "[PerfProbe][SlowTick] wall={}ms prevDiff={}ms step={} maps={} stages[sess={} lfg0={} mapWait={} delayed={} bg={} cb={} scripts={} auc={}] maxQWait={}ms topMaps[{}]",
+                perfWorldTotalMs, diff, diag.step, diag.scheduledMaps,
+                perfSessMs, perfLfg0Ms, diag.parallelWallMs, diag.delayedMs, perfBgMs, perfCbMs, perfScriptsMs, perfAucMs,
+                diag.maxQueueWaitMs, topMaps);
+        }
+        RecordMapPerfSummaryIfDue(perfWorldTotalMs, perfSessMs, perfLfg0Ms, perfBgMs, perfCbMs, perfScriptsMs, perfAucMs);
     }
 
     if (sToCloud9Sidecar->ClusterModeEnabled())
