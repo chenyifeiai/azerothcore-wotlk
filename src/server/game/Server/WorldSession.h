@@ -519,6 +519,7 @@ public:
     ObjectGuid::LowType GetGuidLow() const;
     void SetSecurity(AccountTypes security) { _security = security; }
     std::string const& GetRemoteAddress() { return m_Address; }
+    bool IsBotSession() const { return !m_Socket; }
     void SetPlayer(Player* player);
     uint8 Expansion() const { return m_expansion; }
 

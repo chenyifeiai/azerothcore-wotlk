@@ -3094,9 +3094,28 @@ void WorldObject::AddToNotify(uint16 f)
     if (!(m_notifyflags & f))
         if (Unit* u = ToUnit())
         {
+            auto useBotIdleTier = [](Unit const* unit) -> bool
+            {
+                Map const* m = unit->FindMap();
+                if (!m || m->GetEntry()->map_type != MAP_COMMON || unit->IsInCombat())
+                    return false;
+                if (Player const* p = unit->ToPlayer())
+                    return p->GetSession() && p->GetSession()->IsBotSession();
+                if (unit->IsCreature())
+                    return ObjectAccessor::GetPlayers().size() >= 1000;
+                return false;
+            };
+
             if (f & NOTIFY_VISIBILITY_CHANGED)
             {
-                uint32 EVENT_VISIBILITY_DELAY = u->FindMap() ? DynamicVisibilityMgr::GetVisibilityNotifyDelay(u->FindMap()->GetEntry()->map_type) : 1000;
+                uint32 EVENT_VISIBILITY_DELAY = 1000;
+                if (Map const* m = u->FindMap())
+                {
+                    uint32 const mapType = m->GetEntry()->map_type;
+                    EVENT_VISIBILITY_DELAY = useBotIdleTier(u)
+                        ? DynamicVisibilityMgr::GetBotIdleVisibilityNotifyDelay(mapType)
+                        : DynamicVisibilityMgr::GetVisibilityNotifyDelay(mapType);
+                }
 
                 uint32 diff = getMSTimeDiff(u->m_last_notify_mstime, GameTime::GetGameTimeMS().count());
                 if (diff >= EVENT_VISIBILITY_DELAY / 2)
@@ -3108,7 +3127,15 @@ void WorldObject::AddToNotify(uint16 f)
             }
             else if (f & NOTIFY_AI_RELOCATION)
             {
-                u->m_delayed_unit_ai_notify_timer = u->FindMap() ? DynamicVisibilityMgr::GetAINotifyDelay(u->FindMap()->GetEntry()->map_type) : 500;
+                if (Map const* m = u->FindMap())
+                {
+                    uint32 const mapType = m->GetEntry()->map_type;
+                    u->m_delayed_unit_ai_notify_timer = useBotIdleTier(u)
+                        ? DynamicVisibilityMgr::GetBotIdleAINotifyDelay(mapType)
+                        : DynamicVisibilityMgr::GetAINotifyDelay(mapType);
+                }
+                else
+                    u->m_delayed_unit_ai_notify_timer = 500;
             }
 
             m_notifyflags |= f;

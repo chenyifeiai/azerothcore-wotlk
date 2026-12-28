@@ -245,11 +245,16 @@ void Map::LoadGridsInRange(Position const& center, float radius)
     if (!area)
         return;
 
-    for (uint32 x = area.low_bound.x_coord; x <= area.high_bound.x_coord; ++x)
+    uint32 const lowGridX  = area.low_bound.x_coord  / MAX_NUMBER_OF_CELLS;
+    uint32 const highGridX = area.high_bound.x_coord / MAX_NUMBER_OF_CELLS;
+    uint32 const lowGridY  = area.low_bound.y_coord  / MAX_NUMBER_OF_CELLS;
+    uint32 const highGridY = area.high_bound.y_coord / MAX_NUMBER_OF_CELLS;
+
+    for (uint32 gx = lowGridX; gx <= highGridX; ++gx)
     {
-        for (uint32 y = area.low_bound.y_coord; y <= area.high_bound.y_coord; ++y)
+        for (uint32 gy = lowGridY; gy <= highGridY; ++gy)
         {
-            CellCoord cellCoord(x, y);
+            CellCoord cellCoord(gx * MAX_NUMBER_OF_CELLS, gy * MAX_NUMBER_OF_CELLS);
             Cell cell(cellCoord);
             EnsureGridLoaded(cell);
         }

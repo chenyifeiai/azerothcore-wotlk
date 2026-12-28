@@ -764,6 +764,22 @@ void Aura::_ApplyEffectForTargets(uint8 effIndex)
         }
     }
 }
+bool Aura::CanSkipTickUpdate() const
+{
+    if (!IsPermanent() || GetType() != UNIT_AURA_TYPE || IsArea() || m_spellInfo->IsChanneled() || m_timeCla != 0)
+        return false;
+    if (!m_owner || m_owner->GetGUID() != m_casterGuid)
+        return false;
+    if (m_applications.size() != 1 || m_applications.find(m_owner->GetGUID()) == m_applications.end())
+        return false;
+    if (!m_removedApplications.empty() || !m_loadedScripts.empty())
+        return false;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        if (m_effects[i] && m_effects[i]->IsPeriodic())
+            return false;
+    return true;
+}
+
 void Aura::UpdateOwner(uint32 diff, WorldObject* owner)
 {
     if (owner != m_owner)

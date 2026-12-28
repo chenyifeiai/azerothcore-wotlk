@@ -51,6 +51,9 @@ public:
     static uint32 GetVisibilityNotifyDelay(uint32 map_type) { return VisibilitySettings[visibilitySettingsIndex][map_type].visibilityNotifyDelay; }
     static uint32 GetAINotifyDelay(uint32 map_type) { return VisibilitySettings[visibilitySettingsIndex][map_type].aiNotifyDelay; }
     static float GetReqMoveDistSq(uint32 map_type) { return VisibilitySettings[visibilitySettingsIndex][map_type].requiredMoveDistanceSq; }
+    static uint32 GetBotIdleVisibilityNotifyDelay(uint32 map_type) { return map_type == 0 ? 500u : GetVisibilityNotifyDelay(map_type); }
+    static uint32 GetBotIdleAINotifyDelay(uint32 map_type) { return map_type == 0 ? 250u : GetAINotifyDelay(map_type); }
+    static float GetBotIdleReqMoveDistSq(uint32 map_type) { return map_type == 0 ? 4.0f : GetReqMoveDistSq(map_type); }
 protected:
     static uint8 visibilitySettingsIndex;
 };

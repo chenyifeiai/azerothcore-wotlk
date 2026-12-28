@@ -3905,7 +3905,8 @@ void Unit::_UpdateSpells(uint32 time)
     m_auraUpdateSnapshot.clear();
     m_auraUpdateSnapshot.reserve(m_ownedAuras.size());
     for (auto& [id, aura] : m_ownedAuras)
-        m_auraUpdateSnapshot.push_back(aura);
+        if (!aura->CanSkipTickUpdate())
+            m_auraUpdateSnapshot.push_back(aura);
 
     for (Aura* aura : m_auraUpdateSnapshot)
         if (!aura->IsRemoved())
@@ -3914,7 +3915,9 @@ void Unit::_UpdateSpells(uint32 time)
     // remove expired auras - do that after updates(used in scripts?)
     for (AuraMap::iterator i = m_ownedAuras.begin(); i != m_ownedAuras.end();)
     {
-        if (i->second->IsExpired())
+        if (i->second->CanSkipTickUpdate())
+            ++i;
+        else if (i->second->IsExpired())
             RemoveOwnedAura(i, AURA_REMOVE_BY_EXPIRE);
         else if (i->second->GetSpellInfo()->IsChanneled() && i->second->GetCasterGUID() != GetGUID() && !ObjectAccessor::GetWorldObject(*this, i->second->GetCasterGUID()))
             RemoveOwnedAura(i, AURA_REMOVE_BY_CANCEL); // remove channeled auras when caster is not on the same map
@@ -16431,7 +16434,11 @@ void Unit::ExecuteDelayedUnitRelocationEvent()
                     float dy = active->m_last_notify_position.GetPositionY() - active->GetPositionY();
                     float dz = active->m_last_notify_position.GetPositionZ() - active->GetPositionZ();
                     float distsq = dx * dx + dy * dy + dz * dz;
-                    float mindistsq = DynamicVisibilityMgr::GetReqMoveDistSq(active->FindMap()->GetEntry()->map_type);
+                    uint32 const mapType = active->FindMap()->GetEntry()->map_type;
+                    bool const botIdle = (mapType == MAP_COMMON && !active->IsInCombat() &&
+                        ((active->ToPlayer() && active->ToPlayer()->GetSession() && active->ToPlayer()->GetSession()->IsBotSession()) ||
+                         (active->IsCreature() && ObjectAccessor::GetPlayers().size() >= 1000)));
+                    float mindistsq = botIdle ? DynamicVisibilityMgr::GetBotIdleReqMoveDistSq(mapType) : DynamicVisibilityMgr::GetReqMoveDistSq(mapType);
                     if (distsq < mindistsq)
                         continue;
 
@@ -16466,7 +16473,11 @@ void Unit::ExecuteDelayedUnitRelocationEvent()
                 float dz     = active->m_last_notify_position.GetPositionZ() - active->GetPositionZ();
                 float distsq = dx * dx + dy * dy + dz * dz;
 
-                float mindistsq = DynamicVisibilityMgr::GetReqMoveDistSq(active->FindMap()->GetEntry()->map_type);
+                uint32 const mapType = active->FindMap()->GetEntry()->map_type;
+                bool const botIdle = (mapType == MAP_COMMON && !active->IsInCombat() &&
+                    ((active->ToPlayer() && active->ToPlayer()->GetSession() && active->ToPlayer()->GetSession()->IsBotSession()) ||
+                     (active->IsCreature() && ObjectAccessor::GetPlayers().size() >= 1000)));
+                float mindistsq = botIdle ? DynamicVisibilityMgr::GetBotIdleReqMoveDistSq(mapType) : DynamicVisibilityMgr::GetReqMoveDistSq(mapType);
                 if (distsq < mindistsq)
                     return;
 
@@ -16492,7 +16503,9 @@ void Unit::ExecuteDelayedUnitRelocationEvent()
         float dy = unit->m_last_notify_position.GetPositionY() - unit->GetPositionY();
         float dz = unit->m_last_notify_position.GetPositionZ() - unit->GetPositionZ();
         float distsq = dx * dx + dy * dy + dz * dz;
-        float mindistsq = DynamicVisibilityMgr::GetReqMoveDistSq(unit->FindMap()->GetEntry()->map_type);
+        uint32 const mapType = unit->FindMap()->GetEntry()->map_type;
+        bool const botIdle = (mapType == MAP_COMMON && !unit->IsInCombat() && ObjectAccessor::GetPlayers().size() >= 1000);
+        float mindistsq = botIdle ? DynamicVisibilityMgr::GetBotIdleReqMoveDistSq(mapType) : DynamicVisibilityMgr::GetReqMoveDistSq(mapType);
         if (distsq < mindistsq)
             return;
 

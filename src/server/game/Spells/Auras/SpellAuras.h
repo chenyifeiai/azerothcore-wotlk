@@ -139,6 +139,7 @@ public:
     void RefreshTimersWithMods();
     bool IsExpired() const { return !GetDuration();}
     bool IsPermanent() const { return GetMaxDuration() == -1; }
+    bool CanSkipTickUpdate() const;
 
     uint8 GetCharges() const { return m_procCharges; }
     void SetCharges(uint8 charges);
